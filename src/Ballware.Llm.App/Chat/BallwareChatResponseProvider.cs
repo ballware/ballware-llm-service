@@ -1,15 +1,19 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using Ballware.Llm.App.Auth;
 using Ballware.Llm.Context;
 using Ballware.Llm.Data.Public;
 using Ballware.Llm.Data.Repository;
 using Ballware.Shared.Authorization;
+using Ballware.Shared.Web.Session;
+using Ballware.Shared.Web.Session.Configuration;
 using DevExpress.AIIntegration.Chat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using AiChatFinishReason = Microsoft.Extensions.AI.ChatFinishReason;
 using AiChatMessage = Microsoft.Extensions.AI.ChatMessage;
 using AiChatResponseUpdate = Microsoft.Extensions.AI.ChatResponseUpdate;
@@ -31,6 +35,9 @@ public sealed class BallwareChatResponseProvider(
     IPrincipalUtils principalUtils,
     AuthenticationStateProvider authenticationStateProvider,
     IHttpContextAccessor httpContextAccessor,
+    ISessionTokenStore sessionTokenStore,
+    ISessionTokenRefresher sessionTokenRefresher,
+    WebSessionOptions sessionOptions,
     IChatSessionRepository chatSessionRepository,
     IOptions<ChatSessionOptions> chatSessionOptions,
     ILogger<BallwareChatResponseProvider> logger) : IChatResponseProvider
@@ -38,6 +45,8 @@ public sealed class BallwareChatResponseProvider(
     private const string DefaultTitle = "Unterhaltung";
 
     private static readonly int MaxAutoTitleLength = 100;
+
+    private static readonly TimeSpan AccessTokenRefreshThreshold = TimeSpan.FromSeconds(60);
 
     private IChatSession? chatSession;
 
@@ -389,14 +398,60 @@ public sealed class BallwareChatResponseProvider(
         return string.Empty;
     }
 
-    private static async Task<string?> GetUserAccessTokenAsync(HttpContext? httpContext)
+    private async Task<string?> GetUserAccessTokenAsync(HttpContext? httpContext)
     {
         if (httpContext == null)
         {
+            logger.LogWarning("Cannot resolve the user access token because no HTTP context is available.");
+
             return null;
         }
 
+        if (httpContext.Request.Cookies.TryGetValue(sessionOptions.SessionCookieName, out var sessionId) && !string.IsNullOrWhiteSpace(sessionId))
+        {
+            var tokens = await sessionTokenStore.GetAsync(sessionId);
+
+            if (tokens != null)
+            {
+                if (tokens.RefreshToken != null && IsAccessTokenExpiring(tokens.AccessToken))
+                {
+                    try
+                    {
+                        tokens = await sessionTokenRefresher.RefreshAsync(tokens.RefreshToken);
+                        await sessionTokenStore.SaveAsync(sessionId, tokens);
+                    }
+                    catch (Exception ex)
+                    {
+                        logger.LogError(ex, "Failed to refresh the user access token for session {SessionId}.", sessionId);
+
+                        return null;
+                    }
+                }
+
+                return tokens.AccessToken;
+            }
+        }
+
         return await httpContext.GetTokenAsync("access_token");
+    }
+
+    private static bool IsAccessTokenExpiring(string accessToken)
+    {
+        try
+        {
+            var jsonWebToken = new JsonWebTokenHandler().ReadJsonWebToken(accessToken);
+
+            if (jsonWebToken.ValidTo == default)
+            {
+                return false;
+            }
+
+            return jsonWebToken.ValidTo <= DateTimeOffset.UtcNow.Add(AccessTokenRefreshThreshold);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
     }
 
     private sealed class TurnState

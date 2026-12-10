@@ -13,20 +13,21 @@ variables, `:12-16`), Serilog (`:18-23`), and Kestrel from the `Kestrel` section
 
 | Stage | Detail |
 | --- | --- |
-| Core wiring | `AddBallwareLlmCoreConfiguration` (`:70`), then `AddBallwareLlmClients`, `AddBallwareLlmDataStore`, `AddBallwareLlmSharedAuthorizationUtils`, `AddBallwareLlmMetadataAndStorageAdapters`, `AddBallwareLlmTools`, `AddBallwareLlmContextAndInference` (`:100-105`) |
-| Browser auth | `Services.AddBallwareBrowserAuthorization(Configuration, sessionOptions)` (`:82`) — the whole cookie + OIDC stack lives in the external packages `Ballware.Shared.Web.Oidc` / `Ballware.Shared.Web.Session` `1.3.0-alpha.4` (`Ballware.Llm.App.csproj:15-16`); `MapInboundClaims = false` for the OpenID Connect scheme (`:84-86`) |
-| Session | `Session` section: cookie `.Ballware.Llm.Session`, cache key prefix `llm:session:`, 60 min expiry, default session cookie suppressed, data-protection purpose `Ballware.Llm.Session.ClaimsPrincipal` (`appsettings.json:41-48`, in-code fallbacks `Startup.cs:72-80`) |
-| UI | `AddRazorComponents().AddInteractiveServerComponents(...)` with `MaximumReceiveMessageSize = 256 * 1024` for the Blazor circuit hub (`:90-92`), `AddDevExpressBlazor()` (`:108`), `AddDevExpressAI()` (`:109`); the Fluent theme is registered in `Components/App.razor:9` (`DxResourceManager.RegisterTheme(Themes.Fluent)`), which is what the chat page and its session sidebar render with |
-| Framing | `ContentSecurity.FrameAncestors` (`appsettings.json:39`) normalized to a CSP frame-ancestors value (`Startup.cs:30, 34-66`), passed to `AddInteractiveServerRenderMode` (`:188-192`); when foreign origins are allowed, `Antiforgery.SuppressXFrameOptionsHeader = true` (`:94-98`) |
-| Culture | `CurrentCulture`/`CurrentUICulture` forced to `de-DE` (`:179-184`) |
-| Middleware order | `UseForwardedHeaders (XForwardedFor \| XForwardedProto)` → `UseRouting` → `UseBallwareWebSession` → `UseBallwareChallengeDifferentiation` → `UseAuthentication` → `UseBallwareSignInChallengeFallback` → `UseAuthorization` → `UseAntiforgery` → `UseStaticFiles` (`:162-177`) |
-| Endpoints | exactly two: `app.MapBallwareSignOnEndpoint()` (`:186`) and `app.MapRazorComponents<App>().AddInteractiveServerRenderMode(...)` (`:188-192`). No `MapControllers`, no `MapHub`, no Swagger |
+| Core wiring | `AddBallwareLlmCoreConfiguration` (`:96`), then `AddBallwareLlmClients`, `AddBallwareLlmDataStore`, `AddBallwareLlmSharedAuthorizationUtils`, `AddBallwareLlmMetadataAndStorageAdapters`, `AddBallwareLlmTools`, `AddBallwareLlmContextAndInference` (`:141-146`) |
+| Browser auth | `Services.AddBallwareBrowserAuthorization(Configuration, sessionOptions)` (`:108`) — the whole cookie + OIDC stack lives in the external packages `Ballware.Shared.Web.Oidc` / `Ballware.Shared.Web.Session` `1.4.0-alpha.2` (`Ballware.Llm.App.csproj:15-16`); `MapInboundClaims = false`, `Prompt = "none"` (silent SSO) and a `RemoteFailure` handler that turns `login_required`/`interaction_required`/`consent_required` into a `/signin` fallback (`:110-117`, `HandleRemoteFailure` `:71-87`) |
+| Session | `Session` section: cookie `.Ballware.Llm.Session`, cache key prefix `llm:session:`, 60 min expiry, default session cookie suppressed, data-protection purpose `Ballware.Llm.Session.ClaimsPrincipal` (`appsettings.json:41-48`, in-code fallbacks `Startup.cs:73-81`) |
+| UI | `AddRazorComponents().AddInteractiveServerComponents(...)` with `MaximumReceiveMessageSize = 256 * 1024` for the Blazor circuit hub (`:131-133`), `AddDevExpressBlazor()` (`:149`), `AddDevExpressAI()` (`:150`); the Fluent theme is registered in `Components/App.razor:9` (`DxResourceManager.RegisterTheme(Themes.Fluent)`), which is what the chat page and its session sidebar render with |
+| Framing | `ContentSecurity.FrameAncestors` (`appsettings.json:39`) normalized to a CSP frame-ancestors value (`Startup.cs:33, 35-65`), passed to `AddInteractiveServerRenderMode` (`:242-246`); when foreign origins are allowed, `Antiforgery.SuppressXFrameOptionsHeader = true` (`:135-139`) |
+| Culture | `CurrentCulture`/`CurrentUICulture` forced to `de-DE` (`:222-227`) |
+| Middleware order | `UseForwardedHeaders (XForwardedFor \| XForwardedProto)` → `UseRouting` → `UseBallwareWebSession` → `UseBallwareChallengeDifferentiation` → `UseAuthentication` → `UseBallwareSignInChallengeFallback` → `UseAuthorization` → `UseAntiforgery` → `UseStaticFiles` (`:205-220`) |
+| Endpoints | exactly two: `app.MapGet("/signin", …)` (`:229-240`) and `app.MapRazorComponents<App>().AddInteractiveServerRenderMode(...)` (`:242-246`). No `MapControllers`, no `MapHub`, no Swagger |
 
 The App warns at startup when `Authorization:PublicBaseUrl` is unset, because then the OIDC
 `redirect_uri` is derived from the incoming request and **every** host the app is reached with must be
-registered as a valid redirect URI for its callback path at the IdP (`:122-127`). The callback path is the
-ASP.NET Core default `/signin-oidc` — the App never sets `CallbackPath`, and `/signin`, `/logout` or
-`/callback` do not appear as literal routes in this repo. Sign-out/session revocation is not implemented.
+registered as a valid redirect URI for its callback path at the IdP (`:163-170`). The callback path is the
+ASP.NET Core default `/signin-oidc` — the App never sets `CallbackPath`; `/signin` is the only literal
+auth route (the interactive sign-in fallback), `/logout` and `/callback` do not appear. Sign-out/session
+revocation is not implemented.
 
 ## Routes
 
@@ -36,8 +37,8 @@ ASP.NET Core default `/signin-oidc` — the App never sets `CallbackPath`, and `
 | `/chat/{contextIdentifier}` | same without a session: a fresh, not-yet-persisted conversation | `Chat.razor:2` |
 | `/chat` (parameter absent) | rejected — the chat is never rendered | `Chat.razor:1, 299-303` |
 | `/chat/{ctx}/{not-a-uuid}` or a session of another user/context | `Unterhaltung nicht verfügbar.` and no chat | `Chat.razor:331-351` |
-| package sign-on endpoint | cookie sign-on from an externally obtained `idToken`, mapped by `MapBallwareSignOnEndpoint()`; redirect prefixes restricted to `/chat` (`Authorization.SignOnAllowedRedirectPathPrefixes`) | `Startup.cs:186`, `appsettings.json:56-57` |
-| `/_blazor` | Blazor Server circuit hub only (SignalR is not used for LLM traffic) | `Startup.cs:90-92` |
+| `/signin` | interactive sign-in fallback: accepts a **local-relative** `returnUrl` only (rejects `//` and `..`), then challenges the OpenID Connect scheme with `prompt=login` and that return URL; reached from the `RemoteFailure` handler when silent sign-in fails (`login_required` etc.) | `Startup.cs:71-87, 89-92, 229-240` |
+| `/_blazor` | Blazor Server circuit hub only (SignalR is not used for LLM traffic) | `Startup.cs:107-109` |
 | anything else | "not found" content; there is no index page (`Index.razor` absent) | `Components/Routes.razor:11-15` |
 
 UI text is currently **German** (`lang="de"`, `Components/App.razor:2`; validation strings in
@@ -50,13 +51,49 @@ uses the in-process `IInferenceEngine`, which talks to the configured OpenAI-com
 
 | Step | Source |
 | --- | --- |
-| `DxAIChat` is bound to a keyed `IChatResponseProvider` | `Startup.cs:115-117` (key `"ballware-chat"`, `BallwareChatScope.cs:7`), `Chat.razor:104-110, 260` |
-| The provider injects `IInferenceEngine`, `IModelContextProvider`, `IPrincipalUtils`, `AuthenticationStateProvider`, `IHttpContextAccessor`, `IChatSessionRepository`, `IOptions<ChatSessionOptions>` | `Chat/BallwareChatResponseProvider.cs:26-37` |
-| Session created once per chat scope. **New conversation:** the welcome message is seeded as an assistant message into `InitialHistory`. **Resumed conversation:** the last `Chat:MaxHistoryMessages` persisted messages are loaded into `InitialHistory` instead, and the welcome message is neither replayed nor persisted | `BallwareChatResponseProvider.cs:184-244`, esp. `:201-236` |
-| Only the last user message is sent as the prompt | `BallwareChatResponseProvider.cs:354-385` |
-| Streaming consumed from `IChatSession.PromptStreamingAsync` and re-emitted as DevExpress chat updates | `BallwareChatResponseProvider.cs:114-182` |
+| `DxAIChat` is bound to a keyed `IChatResponseProvider` | `Startup.cs:132-134` (key `"ballware-chat"`, `BallwareChatScope.cs:7`), `Chat.razor:104-110, 260` |
+| The provider injects `IInferenceEngine`, `IModelContextProvider`, `IPrincipalUtils`, `AuthenticationStateProvider`, `IHttpContextAccessor`, `ISessionTokenStore`, `ISessionTokenRefresher`, `WebSessionOptions`, `IChatSessionRepository`, `IOptions<ChatSessionOptions>` | `Chat/BallwareChatResponseProvider.cs:30-43` |
+| Session created once per chat scope. **New conversation:** the welcome message is seeded as an assistant message into `InitialHistory`. **Resumed conversation:** the last `Chat:MaxHistoryMessages` persisted messages are loaded into `InitialHistory` instead, and the welcome message is neither replayed nor persisted | `BallwareChatResponseProvider.cs:198-258`, esp. `:210-255` |
+| Only the last user message is sent as the prompt | `BallwareChatResponseProvider.cs:368-399` |
+| Streaming consumed from `IChatSession.PromptStreamingAsync` and re-emitted as DevExpress chat updates | `BallwareChatResponseProvider.cs:128-196` |
 | The actual HTTP hop is the OpenAI client inside `AiInferenceEngine` | `src/Ballware.Llm.Inference.OpenAi/Internal/AiInferenceEngine.cs:14-17, 24-45` |
-| The user's access token is forwarded for MCP delegation | `BallwareChatResponseProvider.cs:196, 387-395` |
+| The user's access token is forwarded for MCP delegation — resolved from the session token store, refreshed near expiry, `GetTokenAsync` as fallback (see [Delegated user token for MCP](#delegated-user-token-for-mcp)) | `BallwareChatResponseProvider.cs:210, 401-455` |
+
+## Delegated user token for MCP
+
+The MCP services (`meta`, `generic`) run with `UserTokenDelegation` and expect the caller's own access
+token (`Authorization: Bearer …` with audience `ballwareweb` and scope `openid`). The App therefore
+authenticates users as its **own OIDC client** `llm` (`Authorization:ClientId`) — a confidential client
+whose secret comes from `appsettings.local.json` or environment variables (`Authorization:ClientSecret`) —
+instead of handing a token over from a parent app:
+
+1. The `[Authorize]` challenge on `/chat/{ctx}` goes to the OpenID Connect scheme with `Prompt = "none"`
+   (`Startup.cs:110-117`): when the user already has a Keycloak SSO session (e.g. from ballwareweb), the
+   authorization request completes **silently** — no login page, even inside an iframe. The callback
+   (`/signin-oidc`) exchanges the code with the client secret; the package's `OnTokenValidated` handler
+   (`Ballware.Shared.Web.Session` `1.4.0-alpha.2`) stores the principal **and** the access + refresh token
+   per browser session (`ISessionTokenStore`, data-protection protected).
+2. Without an SSO session Keycloak answers `error=login_required` (or `interaction_required` /
+   `consent_required`). The app's `RemoteFailure` handler (`HandleRemoteFailure`, `Startup.cs:71-87`)
+   redirects to `/signin?returnUrl=…`; that endpoint challenges again with `prompt=login`
+   (`Startup.cs:229-240`), which shows the Keycloak login page. Only local-relative return URLs are
+   accepted (`IsLocalRedirect`, `:89-92`); a request that is itself `/signin` never re-triggers the
+   fallback (loop guard).
+3. On the first chat turn, `BallwareChatResponseProvider.GetUserAccessTokenAsync`
+   (`Chat/BallwareChatResponseProvider.cs:401-436`) reads the session id from the session cookie, loads the
+   tokens from the store, and refreshes via `ISessionTokenRefresher.RefreshAsync` when the access token is
+   within 60 seconds of expiry (`IsAccessTokenExpiring`, `:438-455`) **and** a refresh token was stored,
+   writing the result back to the store. `SessionTokenRefresher` (`Auth/SessionTokenRefresher.cs`) calls
+   Keycloak's token endpoint with `grant_type=refresh_token`, authenticated via HTTP Basic
+   (`llm:<client secret>`); a response without `refresh_token` keeps the previously stored one. A failed
+   refresh is logged and degrades to `null` (the chat continues without delegation).
+4. Fallback: sessions without stored tokens keep the previous behaviour —
+   `httpContext.GetTokenAsync("access_token")`.
+
+> The tokens belong to the App's **own online session** (`sid` of the `llm` login), so the
+> `refresh_token` grant works — unlike an RFC 8693 exchange, whose requested token is capped by the
+> subject token's offline session and expiry. The audience mapper on the `llm` client adds `ballwareweb`
+> to the token's `aud`, satisfying the MCP services' audience check.
 
 ## Session persistence
 
@@ -66,11 +103,11 @@ directly, no HTTP hop, and **no rights check**: the App path is gated by the own
 
 | Moment | Behaviour | Source |
 | --- | --- | --- |
-| first user turn | `CreateAsync(tenantId, userId, contextIdentifier, AutoTitle(prompt))` — the title is the first question truncated to 100 characters (fallback `Unterhaltung`) | `BallwareChatResponseProvider.cs:246-274`, `AutoTitle` `:326-343` |
-| after each completed turn | `AppendMessagesAsync` with the user prompt plus the concatenated streamed assistant text; `sequence` continues at `MAX(sequence) + 1` | `BallwareChatResponseProvider.cs:276-322` |
-| cancelled turn | the partial assistant text is persisted **only if** tokens were already streamed (that is what the user saw) | `BallwareChatResponseProvider.cs:150-155, 292-301` |
-| failed turn | the user message is persisted, the assistant message is not — matching the error update shown in the UI | `BallwareChatResponseProvider.cs:166-172, 292-301` |
-| persistence failure | logged, never breaks the stream; the chat continues ephemerally for that turn | `BallwareChatResponseProvider.cs:265-273, 307-320` |
+| first user turn | `CreateAsync(tenantId, userId, contextIdentifier, AutoTitle(prompt))` — the title is the first question truncated to 100 characters (fallback `Unterhaltung`) | `BallwareChatResponseProvider.cs:260-288`, `AutoTitle` `:340-357` |
+| after each completed turn | `AppendMessagesAsync` with the user prompt plus the concatenated streamed assistant text; `sequence` continues at `MAX(sequence) + 1` | `BallwareChatResponseProvider.cs:290-328` |
+| cancelled turn | the partial assistant text is persisted **only if** tokens were already streamed (that is what the user saw) | `BallwareChatResponseProvider.cs:159-170, 301-310` |
+| failed turn | the user message is persisted, the assistant message is not — matching the error update shown in the UI | `BallwareChatResponseProvider.cs:175-186, 301-310` |
+| persistence failure | logged, never breaks the stream; the chat continues ephemerally for that turn | `BallwareChatResponseProvider.cs:279-287, 321-329` |
 | resume | `Chat.razor` validates the session (`ByIdForUserAsync`), loads messages for `DxAIChat.LoadMessages`, and sets `ChatScope.SessionId`; `ConversationId` becomes the session uuid | `Chat.razor:331-347, 366-381`, `BallwareChatScope.cs:13-16, 44-48` |
 
 Sidebar (own sessions of the current context) is built with DevExpress Blazor components so it matches the
@@ -102,14 +139,13 @@ it remains a UI-level id, while `chat_session.uuid` is the server-side identity.
 
 `src/Ballware.Llm.App/appsettings.json` (tracked) supplies: `Kestrel.Endpoints.Http.Url = "http://+:3004"`
 (`:5`) with request-size limits (`:9-10`), `ContentSecurity.FrameAncestors` (`:39`), `Session` (`:41-48`),
-`Authorization` (`Authority`, `Audience`, `ClientId`, `RequiredUserScope = mlApi`,
-`UserScopePolicyName = mlApi`, `ServiceScopePolicyName = serviceApi`, `SignOnAllowedHosts = []`,
-`SignOnAllowedRedirectPathPrefixes = ["/chat"]`, `RequireHttpsMetadata`) (`:49-59`),
-`Llm.Provider = postgres` / `Llm.AutoMigrations = false` (`:61-62`), `Inference` and `Embedding`
-(`Endpoint`, `ApiKey`, `Model`) (`:64-72`), `MetaClient` / `StorageClient` (`ServiceUrl`,
-`CredentialIdentifier`) (`:74-81`), `ConnectionStrings.LlmStorageConnection` (`:83`), `AllowedHosts` (`:85`).
+`Authorization` (`Authority`, `Audience = ballwareweb`, `ClientId = llm`, `RequiredUserScope = mlApi`,
+`UserScopePolicyName = mlApi`, `ServiceScopePolicyName = serviceApi`, `RequireHttpsMetadata`) (`:49-57`),
+`Llm.Provider = postgres` / `Llm.AutoMigrations = false` (`:58-61`), `Inference` and `Embedding`
+(`Endpoint`, `ApiKey`, `Model`) (`:66-75`), `MetaClient` / `StorageClient` (`ServiceUrl`,
+`CredentialIdentifier`) (`:76-83`), `ConnectionStrings.LlmStorageConnection` (`:84-86`), `AllowedHosts` (`:87`).
 
-`Chat` configures session handling (`:64-67`, bound in `Startup.cs:111`): `MaxHistoryMessages` (how many
+`Chat` configures session handling (`:62-65`, bound in `Startup.cs:152`): `MaxHistoryMessages` (how many
 persisted messages are replayed into `ChatContextOptions.InitialHistory` on resume, default `50`) and
 `SessionListLimit` (how many own sessions the sidebar lists, default `50`). Both fall back to those
 defaults in code (`Chat/ChatSessionOptions.cs`), so existing deployments keep working without the section.
@@ -117,11 +153,14 @@ Replaying 50 messages plus a large system prompt can exceed a context's `num_ctx
 existing context-length error, and is tunable through `Chat:MaxHistoryMessages`.
 
 Not present in the tracked file (so they must come from `appsettings.local.json` or environment
-variables): `ServiceCredentials` (referenced by `MetaClient.CredentialIdentifier` /
-`StorageClient.CredentialIdentifier`), `Context`, `Chunking`, `Cors` (therefore **no CORS policy** is
-registered for the App), `Mcp` (so no MCP agents), `Authorization:TenantClaim`/`UserIdClaim`/`RightClaim`
-(defaults `tenant`/`sub`/`right`, `src/Ballware.Llm.Hosting/Configuration/LlmAuthorizationClaimsOptions.cs:5-9`),
-`DetailedErrors` (falls back to `IsDevelopment`, `Startup.cs:88`).
+variables): `Authorization:ClientSecret` — the confidential client `llm` secret, required for the OIDC
+code exchange and the refresh grant (see [Delegated user token for MCP](#delegated-user-token-for-mcp)) —,
+`Authorization:PublicBaseUrl` for deployments behind a public host (see above), `ServiceCredentials`
+(referenced by `MetaClient.CredentialIdentifier` / `StorageClient.CredentialIdentifier`), `Context`,
+`Chunking`, `Cors` (therefore **no CORS policy** is registered for the App), `Mcp` (so no MCP agents),
+`Authorization:TenantClaim`/`UserIdClaim`/`RightClaim` (defaults `tenant`/`sub`/`right`,
+`src/Ballware.Llm.Hosting/Configuration/LlmAuthorizationClaimsOptions.cs:5-9`), `DetailedErrors` (falls
+back to `IsDevelopment`, `Startup.cs:129`).
 
 `appsettings.Development.json` is declared in `Ballware.Llm.App.csproj:30-32` but **does not exist** in
 the project. Secrets (client secrets, API keys, the database password) live only in the git-ignored
@@ -131,7 +170,7 @@ the project. Secrets (client secrets, API keys, the database password) live only
 
 | Aspect | `Ballware.Llm.App` | `Ballware.Llm.Service` |
 | --- | --- | --- |
-| Authentication | cookie + OIDC browser sign-in (`AddBallwareBrowserAuthorization`, `Startup.cs:82`) | JWT bearer only (`Service/Startup.cs:71-103`) |
+| Authentication | cookie + OIDC browser sign-in as the confidential client `llm` (`AddBallwareBrowserAuthorization`, `Startup.cs:108`) | JWT bearer only (`Service/Startup.cs:71-103`) |
 | Policies in code | none — scope/policy names are consumed by the external Oidc package from config (`appsettings.json:53-55`) | `mlApi` + `serviceApi` built in code (`Service/Startup.cs:105-119`) |
 | HTTP API | none | 71 paths + SignalR hub |
 | Swagger | absent | `llm` + empty `service` |

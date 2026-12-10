@@ -1,4 +1,5 @@
 using System.Globalization;
+using Ballware.Llm.App.Auth;
 using Ballware.Llm.App.Chat;
 using Ballware.Llm.App.Components;
 using Ballware.Llm.Hosting;
@@ -10,6 +11,7 @@ using DevExpress.AIIntegration;
 using DevExpress.AIIntegration.Chat;
 using DevExpress.Blazor;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
@@ -17,6 +19,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Logging;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Serilog;
 
 namespace Ballware.Llm.App;
@@ -65,6 +68,89 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
         !string.Equals(FrameAncestorsPolicy, "'self'", StringComparison.OrdinalIgnoreCase) &&
         !string.Equals(FrameAncestorsPolicy, "'none'", StringComparison.OrdinalIgnoreCase);
 
+    private string[] PrivateNetworkAllowedOrigins { get; } = ResolvePrivateNetworkAllowedOrigins(configuration);
+
+    private static string[] ResolvePrivateNetworkAllowedOrigins(ConfigurationManager configuration)
+    {
+        var configured = configuration.GetSection("ContentSecurity:PrivateNetworkAllowedOrigins").Get<string[]>();
+
+        return configured is { Length: > 0 } ? configured : [];
+    }
+
+    /// <summary>
+    /// Answers Chrome's Private Network Access preflight (OPTIONS with
+    /// <c>Access-Control-Request-Private-Network: true</c>) so that browsers allow
+    /// public→local requests, e.g. the OIDC callback from the identity provider's
+    /// login document back to a locally running instance of this app.
+    /// </summary>
+    private async Task HandlePrivateNetworkPreflight(HttpContext context)
+    {
+        var origin = context.Request.Headers.Origin.ToString();
+
+        context.Response.Headers.Vary = "Origin";
+
+        if (string.IsNullOrWhiteSpace(origin) ||
+            !PrivateNetworkAllowedOrigins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+
+            return;
+        }
+
+        context.Response.StatusCode = StatusCodes.Status204NoContent;
+        context.Response.Headers["Access-Control-Allow-Origin"] = origin;
+        context.Response.Headers["Access-Control-Allow-Private-Network"] = "true";
+        context.Response.Headers["Access-Control-Allow-Methods"] = "GET, POST";
+    }
+
+    private Task HandleRemoteFailure(RemoteFailureContext context)
+    {
+        var error = context.Failure is OpenIdConnectProtocolException protocolException &&
+            protocolException.Data.Contains("error")
+                ? protocolException.Data["error"] as string
+                : null;
+
+        string? state = null;
+
+        if (context.Properties?.Items.TryGetValue(OpenIdConnectParameterNames.State, out var stateValue) == true)
+        {
+            state = stateValue;
+        }
+
+        Log.Warning(
+            context.Failure,
+            "OIDC remote failure: {Error} on {Method} {Path} (returnUrl: {ReturnUrl}, state: {State})",
+            error ?? context.Failure.GetType().Name,
+            context.HttpContext.Request.Method,
+            context.HttpContext.Request.Path,
+            context.Properties?.RedirectUri,
+            DescribeState(state));
+
+        if (error is "login_required" or "interaction_required" or "consent_required" &&
+            context.HttpContext.Request.Path != "/signin")
+        {
+            var returnUrl = context.Properties?.RedirectUri ?? "/";
+
+            context.HandleResponse();
+            context.HttpContext.Response.Redirect($"/signin?returnUrl={Uri.EscapeDataString(returnUrl)}");
+
+            return Task.CompletedTask;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static string DescribeState(string? state) =>
+        string.IsNullOrEmpty(state) ? "<none>" : $"{state[..Math.Min(8, state.Length)]}…(len {state.Length})";
+
+    private static string DescribeCode(string? code) =>
+        string.IsNullOrEmpty(code) ? "<none>" : $"{code[..Math.Min(6, code.Length)]}…(len {code.Length})";
+
+    private static bool IsLocalRedirect(string returnUrl) =>
+        returnUrl.StartsWith('/') &&
+        !returnUrl.StartsWith("//") &&
+        !returnUrl.Contains("..");
+
     public void InitializeServices()
     {
         Services.AddBallwareLlmCoreConfiguration(Configuration);
@@ -83,7 +169,31 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
 
         Services.Configure<OpenIdConnectOptions>(
             OpenIdConnectDefaults.AuthenticationScheme,
-            static options => options.MapInboundClaims = false);
+            options =>
+            {
+                options.MapInboundClaims = false;
+                options.Prompt = "none";
+                options.Events.OnRemoteFailure = HandleRemoteFailure;
+                options.Events.OnAuthorizationCodeReceived = static code =>
+                {
+                    Log.Information(
+                        "Received authorization code {Code} (state: {State})",
+                        DescribeCode(code.ProtocolMessage.Code),
+                        DescribeState(code.ProtocolMessage.State));
+
+                    return Task.CompletedTask;
+                };
+            });
+
+        Services.AddHttpClient<ISessionTokenRefresher, SessionTokenRefresher>()
+#if DEBUG
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler()
+            {
+                ServerCertificateCustomValidationCallback =
+                    HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+            })
+#endif
+            ;
 
         var detailedErrors = Configuration.GetValue<bool?>("DetailedErrors") ?? Environment.IsDevelopment();
 
@@ -166,6 +276,20 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
             ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
         });
 
+        app.Use(async (context, next) =>
+        {
+            if (HttpMethods.IsOptions(context.Request.Method) &&
+                context.Request.Headers.TryGetValue("Access-Control-Request-Private-Network", out var privateNetwork) &&
+                string.Equals(privateNetwork, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                await HandlePrivateNetworkPreflight(context);
+
+                return;
+            }
+
+            await next();
+        });
+
         app.UseRouting();
 
         app.UseBallwareWebSession();
@@ -185,7 +309,18 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
             await next();
         });
 
-        app.MapBallwareSignOnEndpoint();
+        app.MapGet("/signin", async (HttpContext httpContext, string? returnUrl) =>
+        {
+            if (string.IsNullOrWhiteSpace(returnUrl) || !IsLocalRedirect(returnUrl))
+            {
+                returnUrl = "/";
+            }
+
+            var properties = new AuthenticationProperties { RedirectUri = returnUrl };
+            properties.Items[OpenIdConnectParameterNames.Prompt] = "login";
+
+            await httpContext.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, properties);
+        });
 
         app.MapRazorComponents<Ballware.Llm.App.Components.App>()
             .AddInteractiveServerRenderMode(options =>

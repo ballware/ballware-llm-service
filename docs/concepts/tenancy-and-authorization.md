@@ -9,7 +9,7 @@ The Service validates JWT bearer tokens against an OIDC issuer (`src/Ballware.Ll
 | `DefaultAuthenticateScheme` / `DefaultChallengeScheme` = `JwtBearerDefaults.AuthenticationScheme` | `Startup.cs:72-76` |
 | `MapInboundClaims = false` — claim names appear exactly as issued | `Startup.cs:77` |
 | `Authority`, `Audience`, `RequireHttpsMetadata` (default `true`) | `Startup.cs:78-80`, `Configuration/AuthorizationOptions.cs:8-12, 25` |
-| `SaveToken = true` — the raw access token is kept for MCP delegation | `Startup.cs:81`, consumed at `ChatEndpoint.cs:72`, `ChatHub.cs:32`, `Ballware.Llm.App/Chat/BallwareChatResponseProvider.cs:242` |
+| `SaveToken = true` — the raw access token is kept for MCP delegation | `Startup.cs:81`, consumed at `ChatEndpoint.cs:72`, `ChatHub.cs:32`. The App host does **not** use `SaveTokens` — it signs in as its own OIDC client `llm` (silent SSO with `prompt=none`, interactive `/signin` fallback), stores access + refresh token per session in the OIDC callback and refreshes them near expiry (see [chat-application.md](chat-application.md#delegated-user-token-for-mcp)) |
 | `ValidIssuer = Authorization:Issuer ?? Authorization:Authority` | `Startup.cs:84` |
 
 Claims the service relies on (config keys and defaults, `Configuration/AuthorizationOptions.cs:14-23`):

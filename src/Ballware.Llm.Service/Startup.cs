@@ -12,6 +12,7 @@ using Ballware.Llm.Service.Adapter;
 using Ballware.Llm.Service.Configuration;
 using Ballware.Shared.Api;
 using Ballware.Shared.Api.Endpoints;
+using Ballware.Shared.Authentication;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -100,7 +101,7 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
 
                     return Task.CompletedTask;
                 }
-            };
+            }.AttachUserInfoEnrichment();
         });
 
         Services.AddAuthorizationBuilder()
@@ -136,6 +137,23 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
             client.BaseAddress = new Uri(doclingOptions.Url);
             client.Timeout = TimeSpan.FromSeconds(doclingOptions.RequestTimeoutSeconds);
         });
+        
+        Services.Configure<UserInfoEnrichmentOptions>(options =>
+        {
+            options.Authority ??= authorizationOptions.Authority;
+            options.Issuer ??= authorizationOptions.Issuer;
+        });
+        
+        Services.AddBallwareSharedUserInfoEnrichment(Configuration);
+        
+#if DEBUG
+        Services.AddHttpClient(UserInfoEnricher.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+            {
+                AllowAutoRedirect = false,
+                ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+            });
+#endif
 
         Services.AddMvcCore()
             .AddApiExplorer();

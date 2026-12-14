@@ -317,7 +317,7 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
             }
 
             var properties = new AuthenticationProperties { RedirectUri = returnUrl };
-            properties.Items[OpenIdConnectParameterNames.Prompt] = "login";
+            properties.SetParameter(OpenIdConnectParameterNames.Prompt, "login");
 
             await httpContext.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, properties);
         });

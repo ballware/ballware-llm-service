@@ -36,6 +36,7 @@ public sealed class BallwareChatResponseProvider(
     AuthenticationStateProvider authenticationStateProvider,
     IHttpContextAccessor httpContextAccessor,
     ISessionTokenStore sessionTokenStore,
+    TerminatedSessionRegistry terminatedSessionRegistry,
     ISessionTokenRefresher sessionTokenRefresher,
     WebSessionOptions sessionOptions,
     IChatSessionRepository chatSessionRepository,
@@ -416,6 +417,15 @@ public sealed class BallwareChatResponseProvider(
 
         if (httpContext.Request.Cookies.TryGetValue(sessionOptions.SessionCookieName, out var sessionId) && !string.IsNullOrWhiteSpace(sessionId))
         {
+            if (terminatedSessionRegistry.IsTerminated(sessionId))
+            {
+                // The session's tokens already failed with a terminal error and were logged once;
+                // re-trigger the sign-in flow so the user is not left in a silently degraded chat.
+                chatScope.NotifyReauthenticationRequired();
+
+                return null;
+            }
+
             var tokens = await sessionTokenStore.GetAsync(sessionId);
 
             if (tokens != null)
@@ -426,6 +436,22 @@ public sealed class BallwareChatResponseProvider(
                     {
                         tokens = await sessionTokenRefresher.RefreshAsync(tokens.RefreshToken);
                         await sessionTokenStore.SaveAsync(sessionId, tokens);
+                    }
+                    catch (TokenRequestException ex) when (TerminatedSessionRegistry.IsTerminalRefreshFailure(ex))
+                    {
+                        // The identity-provider session behind the refresh token is gone (e.g. "Session not
+                        // active" after logout or SSO expiry). The stored pair is dead for good: remember the
+                        // session so subsequent requests skip the retry, and log once at information level —
+                        // this is an expected user-state transition, not a failure.
+                        terminatedSessionRegistry.MarkTerminated(sessionId);
+
+                        logger.LogInformation(ex,
+                            "The user session {SessionId} is no longer active at the identity provider; triggering re-authentication.",
+                            sessionId);
+
+                        chatScope.NotifyReauthenticationRequired();
+
+                        return null;
                     }
                     catch (Exception ex)
                     {

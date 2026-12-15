@@ -444,6 +444,7 @@
     protected override async Task OnInitializedAsync()
     {
         ChatScope.SessionChanged += OnChatSessionChanged;
+        ChatScope.ReauthenticationRequired += OnReauthenticationRequired;
         ChatScope.Reset();
         ready = false;
         busy = false;
@@ -529,6 +530,7 @@
     public void Dispose()
     {
         ChatScope.SessionChanged -= OnChatSessionChanged;
+        ChatScope.ReauthenticationRequired -= OnReauthenticationRequired;
     }
 
     private void OnChatSessionChanged(Guid? sessionId)
@@ -540,6 +542,23 @@
 
         activeSessionId = sessionId;
         _ = InvokeAsync(ReloadSessionsAndRedrawAsync);
+    }
+
+    private void OnReauthenticationRequired()
+    {
+        Logger.LogInformation("The identity-provider session is no longer active; navigating to the sign-in flow.");
+
+        NavigationManager.NavigateTo(ReauthenticationUrl(), forceLoad: true);
+    }
+
+    private string ReauthenticationUrl()
+    {
+        // The /signin endpoint challenges with prompt=login and returns to the given local URL
+        // after authentication; the current chat page (including the active session) is restored
+        // from the persisted chat history.
+        var returnUrl = SessionUrl(activeSessionId);
+
+        return $"/signin?returnUrl={returnUrl}";
     }
 
     private async Task ReloadSessionsAndRedrawAsync()

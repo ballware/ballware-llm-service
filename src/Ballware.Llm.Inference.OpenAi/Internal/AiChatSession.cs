@@ -35,7 +35,8 @@ internal class AiChatSession : IChatSession
         {
             foreach (var message in initialHistory)
             {
-                if (message.Role != ChatRole.System && !string.IsNullOrEmpty(message.Content))
+                if (message.Role != ChatRole.System &&
+                    (!string.IsNullOrEmpty(message.Content) || message.Contents is { Count: > 0 }))
                 {
                     history.Add(message);
                 }
@@ -69,6 +70,7 @@ internal class AiChatSession : IChatSession
             message);
 
         var responseBuilder = new StringBuilder();
+        var toolCallTracker = new ToolCallExchangeTracker();
         var completed = false;
         Exception? error = null;
         var responseEnumerator = chat.GetStreamingResponseAsync(messages, options, cancellationToken).GetAsyncEnumerator();
@@ -128,6 +130,8 @@ internal class AiChatSession : IChatSession
                     responseBuilder.Append(responseDelta);
                 }
 
+                toolCallTracker.Track(responseUpdate);
+
                 yield return responseUpdate;
             }
         }
@@ -149,6 +153,14 @@ internal class AiChatSession : IChatSession
             responseText);
 
         history.Add(new ChatMessage(ChatRole.User, message));
+
+        // Replayed tool exchanges keep follow-up turns aware of what the model already
+        // looked up (assistant request + tool result, in execution order).
+        foreach (var exchange in toolCallTracker.Exchanges)
+        {
+            history.Add(new ChatMessage(ChatRole.Assistant, string.Empty, [exchange.Request]));
+            history.Add(new ChatMessage(ChatRole.Tool, string.Empty, [exchange.Result]));
+        }
 
         if (!string.IsNullOrEmpty(responseText))
         {
@@ -188,12 +200,14 @@ internal class AiChatSession : IChatSession
 
         foreach (var historyItem in history)
         {
-            if (string.IsNullOrEmpty(historyItem.Content))
+            if (historyItem.Contents is { Count: > 0 })
             {
-                continue;
+                messages.Add(new AiChatMessage(MapRole(historyItem.Role), historyItem.Contents));
             }
-
-            messages.Add(new AiChatMessage(MapRole(historyItem.Role), historyItem.Content));
+            else if (!string.IsNullOrEmpty(historyItem.Content))
+            {
+                messages.Add(new AiChatMessage(MapRole(historyItem.Role), historyItem.Content));
+            }
         }
 
         messages.Add(new AiChatMessage(AiChatRole.User, message));
@@ -208,6 +222,7 @@ internal class AiChatSession : IChatSession
             ChatRole.System => AiChatRole.System,
             ChatRole.User => AiChatRole.User,
             ChatRole.Assistant => AiChatRole.Assistant,
+            ChatRole.Tool => AiChatRole.Tool,
             _ => AiChatRole.User
         };
     }

@@ -10,6 +10,7 @@ public class ChatMessage : IEntity, ITenantable, IAuditable
     public const string RoleSystem = "system";
     public const string RoleUser = "user";
     public const string RoleAssistant = "assistant";
+    public const string RoleTool = "tool";
 
     [Column("id")]
     public virtual long? Id { get; set; }

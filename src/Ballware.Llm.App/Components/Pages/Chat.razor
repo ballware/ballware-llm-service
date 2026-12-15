@@ -540,10 +540,9 @@
 
                 activeSessionId = session.Id;
                 chatKey = session.Id.ToString("N");
-                resumedMessages = (await ChatSessionRepository
-                    .GetMessagesAsync(tenantId, userId, session.Id, ChatSessionSettings.Value.MaxHistoryMessages))
-                    .Select(MapChatMessage)
-                    .ToList();
+                resumedMessages = ChatHistoryMapper.ToUiMessages(
+                    await ChatSessionRepository
+                        .GetMessagesAsync(tenantId, userId, session.Id, ChatSessionSettings.Value.MaxHistoryMessages));
             }
             else if (!string.IsNullOrWhiteSpace(sessionId))
             {
@@ -776,15 +775,6 @@
         sessionId = Guid.Empty;
 
         return !string.IsNullOrWhiteSpace(value) && Guid.TryParse(value, out sessionId);
-    }
-
-    private static BlazorChatMessage MapChatMessage(ChatSessionMessage message)
-    {
-        var role = string.Equals(message.Role, "assistant", StringComparison.OrdinalIgnoreCase)
-            ? ChatRole.Assistant
-            : ChatRole.User;
-
-        return new BlazorChatMessage(role, message.Content);
     }
 
     private Guid ResolveTenantId(ClaimsPrincipal principal)

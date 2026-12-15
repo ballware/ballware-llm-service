@@ -115,9 +115,21 @@
                 <DxAIChat @key="@chatKey"
                           UseStreaming="true"
                           ShowHeader="false"
+                          ResponseContentFormat="@ResponseContentFormat.Markdown"
                           CssClass="llm-chat"
                           ChatResponseProviderServiceKey="@ChatResponseProviderServiceKey"
-                          Initialized="OnChatInitialized" />
+                          Initialized="OnChatInitialized">
+                    <MessageContentTemplate>
+                        @if (context.Role == ChatMessageRole.Assistant)
+                        {
+                            <div class="chat-message-markdown">@ChatMarkdown.ToHtml(context.Text)</div>
+                        }
+                        else
+                        {
+                            <div class="chat-message-plain">@context.Text</div>
+                        }
+                    </MessageContentTemplate>
+                </DxAIChat>
             </div>
         </div>
     }
@@ -271,6 +283,101 @@
         max-height: 100%;
         overflow-x: hidden;
         overflow-y: auto;
+    }
+
+    /* Markdown rendering of assistant messages (see ChatMarkdown) */
+    .llm-chat .chat-message-markdown {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
+
+    .llm-chat .chat-message-markdown > :first-child {
+        margin-top: 0;
+    }
+
+    .llm-chat .chat-message-markdown > :last-child {
+        margin-bottom: 0;
+    }
+
+    .llm-chat .chat-message-markdown h1,
+    .llm-chat .chat-message-markdown h2,
+    .llm-chat .chat-message-markdown h3,
+    .llm-chat .chat-message-markdown h4,
+    .llm-chat .chat-message-markdown h5,
+    .llm-chat .chat-message-markdown h6 {
+        margin: 0.75rem 0 0.375rem;
+        font-weight: 600;
+        line-height: 1.3;
+    }
+
+    .llm-chat .chat-message-markdown p {
+        margin: 0.5rem 0;
+    }
+
+    .llm-chat .chat-message-markdown ul,
+    .llm-chat .chat-message-markdown ol {
+        margin: 0.5rem 0;
+        padding-left: 1.5rem;
+    }
+
+    .llm-chat .chat-message-markdown li {
+        margin: 0.25rem 0;
+    }
+
+    .llm-chat .chat-message-markdown blockquote {
+        margin: 0.5rem 0;
+        padding: 0.125rem 0.75rem;
+        border-left: 3px solid var(--dxds-color-border-neutral-subdued-rest, rgba(0, 0, 0, 0.25));
+        opacity: 0.85;
+    }
+
+    .llm-chat .chat-message-markdown pre {
+        margin: 0.5rem 0;
+        padding: 0.75rem;
+        overflow-x: auto;
+        border-radius: 6px;
+        background: var(--dxds-color-bg-neutral-subdued-rest, rgba(0, 0, 0, 0.06));
+        font-size: 0.85em;
+    }
+
+    .llm-chat .chat-message-markdown code {
+        font-family: SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+        background: var(--dxds-color-bg-neutral-subdued-rest, rgba(0, 0, 0, 0.06));
+        padding: 0.1em 0.3em;
+        border-radius: 4px;
+        font-size: 0.9em;
+    }
+
+    .llm-chat .chat-message-markdown pre code {
+        background: none;
+        padding: 0;
+        border-radius: 0;
+    }
+
+    .llm-chat .chat-message-markdown table {
+        display: block;
+        max-width: 100%;
+        margin: 0.5rem 0;
+        overflow-x: auto;
+        border-collapse: collapse;
+    }
+
+    .llm-chat .chat-message-markdown th,
+    .llm-chat .chat-message-markdown td {
+        padding: 0.3rem 0.6rem;
+        border: 1px solid var(--dxds-color-border-neutral-subdued-rest, rgba(0, 0, 0, 0.12));
+    }
+
+    .llm-chat .chat-message-markdown hr {
+        margin: 0.75rem 0;
+        border: none;
+        border-top: 1px solid var(--dxds-color-border-neutral-subdued-rest, rgba(0, 0, 0, 0.12));
+    }
+
+    /* User and other non-assistant messages stay plain text (line breaks preserved) */
+    .llm-chat .chat-message-plain {
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
     }
 </style>
 

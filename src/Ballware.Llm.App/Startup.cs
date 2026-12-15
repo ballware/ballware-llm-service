@@ -195,6 +195,8 @@ public class Startup(IWebHostEnvironment environment, ConfigurationManager confi
 #endif
             ;
 
+        Services.AddSingleton<TerminatedSessionRegistry>();
+
         var detailedErrors = Configuration.GetValue<bool?>("DetailedErrors") ?? Environment.IsDevelopment();
 
         Services.AddRazorComponents()

@@ -85,8 +85,12 @@ instead of handing a token over from a parent app:
    within 60 seconds of expiry (`IsAccessTokenExpiring`, `:438-455`) **and** a refresh token was stored,
    writing the result back to the store. `SessionTokenRefresher` (`Auth/SessionTokenRefresher.cs`) calls
    Keycloak's token endpoint with `grant_type=refresh_token`, authenticated via HTTP Basic
-   (`llm:<client secret>`); a response without `refresh_token` keeps the previously stored one. A failed
-   refresh is logged and degrades to `null` (the chat continues without delegation).
+   (`llm:<client secret>`); a response without `refresh_token` keeps the previously stored one.
+   A failed refresh degrades to `null` (the chat continues without delegation): a terminal
+   `invalid_grant` (the identity-provider session behind the refresh token ended, e.g. "Session not
+   active" after logout or SSO expiry) is logged once at information level and the session is added
+   to the `TerminatedSessionRegistry` so subsequent requests skip the doomed retry; transient errors
+   keep the previous error logging and are retried with the next request.
 4. Fallback: sessions without stored tokens keep the previous behaviour —
    `httpContext.GetTokenAsync("access_token")`.
 

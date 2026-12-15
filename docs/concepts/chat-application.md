@@ -139,7 +139,7 @@ it remains a UI-level id, while `chat_session.uuid` is the server-side identity.
 
 Assistant messages — live-streamed answers, the welcome message and resumed history alike — are rendered
 as **Markdown**: `DxAIChat` is configured with `ResponseContentFormat.Markdown` and a custom
-`MessageContentTemplate` (`Chat.razor:115-133`) that runs assistant text through `ChatMarkdown.ToHtml`
+`MessageContentTemplate` (`Chat.razor:115-145`) that runs assistant text through `ChatMarkdown.ToHtml`
 (`src/Ballware.Llm.App/Chat/ChatMarkdown.cs`). The conversion is a two-layer defense against XSS:
 
 1. **Markdig** (pipeline `DisableHtml` + `UsePipeTables` + `UseAutoLinks` +
@@ -154,6 +154,37 @@ User and other non-assistant messages keep plain-text rendering with preserved l
 `.llm-chat .chat-message-markdown` in `Chat.razor`. Persistence is unaffected: `chat_message.content`
 still stores the raw Markdown text, and rendering happens uniformly on display. Unit tests for the
 conversion and its security properties live in `test/Ballware.Llm.App.Tests/ChatMarkdownTests.cs`.
+
+## Reasoning and tool calls
+
+With `UseFunctionInvocation` enabled, the inference client emits more than text: tool call requests
+(`FunctionCallContent`), tool results (`FunctionResultContent`) and — for reasoning-capable backends —
+reasoning deltas (`TextReasoningContent`). `IChatSession` exposes this via `PromptStreamingUpdatesAsync`
+(`src/Ballware.Llm.Inference/IChatSession.cs`); the text-only `PromptStreamingAsync` is a projection onto
+the text deltas, so the SignalR hub and the OpenAI-compatible endpoint in `Ballware.Llm.Api` are unchanged.
+
+`BallwareChatResponseProvider.StreamTurnAsync` normalizes every update with `ChatUpdateNormalizer`
+(`src/Ballware.Llm.App/Chat/ChatUpdateNormalizer.cs`) before handing it to `DxAIChat`:
+
+- **Role normalization:** updates are forced to the `Assistant` role, because `DxAIChat` starts a new
+  message bubble whenever the role changes between updates — without normalization, tool calls and
+  results would split the answer into separate bubbles and detach them from the function-call section.
+- **Tool calls:** `IncludeFunctionCallInfo="true"` makes `DxAIChat` pair `FunctionCallContent` with
+  `FunctionResultContent` (`AIChatToolCallHelper.ExtractToolCalls`) and render them as a collapsible
+  function-call section (tool name, arguments, result) below the message.
+- **Reasoning:** `TextReasoningContent` items are concatenated per message (`ExtractReasoning`) and
+  rendered as a collapsible `<details>` section ("Reasoning") above the answer text, itself as Markdown
+  (`.chat-message-reasoning` in `Chat.razor`).
+
+Whether reasoning content actually arrives depends on the backend: the OpenAI adapter
+(`Microsoft.Extensions.AI.OpenAI`) maps a `reasoning_content` field of chat completion responses and
+stream deltas to `TextReasoningContent`, but plain OpenAI chat completions do not emit it and some Ollama
+versions name the streaming field differently — when nothing arrives, nothing is rendered.
+
+Persistence is text-only for now: `TurnState.AssistantText` accumulates text deltas only, so
+`chat_message` still stores user prompt plus assistant answer. Tool calls and reasoning are visible live
+but not persisted nor replayed into the LLM history; see issue #10 for the persistence follow-up. Unit
+tests for the normalization live in `test/Ballware.Llm.App.Tests/ChatUpdateNormalizerTests.cs`.
 
 ## Configuration
 

@@ -132,14 +132,14 @@ public sealed class BallwareChatResponseProvider(
         TurnState turn,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var enumerator = chat.PromptStreamingAsync(prompt, cancellationToken).GetAsyncEnumerator();
+        var enumerator = chat.PromptStreamingUpdatesAsync(prompt, cancellationToken).GetAsyncEnumerator();
 
         try
         {
             while (true)
             {
                 bool hasNext = false;
-                string delta = string.Empty;
+                AiChatResponseUpdate? update = null;
                 string? error = null;
                 bool cancelled = false;
 
@@ -149,7 +149,7 @@ public sealed class BallwareChatResponseProvider(
 
                     if (hasNext)
                     {
-                        delta = enumerator.Current;
+                        update = ChatUpdateNormalizer.Normalize(enumerator.Current, conversationId);
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -169,11 +169,18 @@ public sealed class BallwareChatResponseProvider(
                     break;
                 }
 
-                if (hasNext && !string.IsNullOrEmpty(delta))
+                if (hasNext && update != null)
                 {
-                    turn.AssistantText.Append(delta);
+                    // Only text deltas feed the persisted assistant text; tool calls, tool
+                    // results and reasoning are streamed to the UI but not persisted (yet).
+                    var delta = update.Text;
 
-                    yield return CreateAssistantUpdate(delta, conversationId);
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        turn.AssistantText.Append(delta);
+                    }
+
+                    yield return update;
                 }
 
                 if (!hasNext)

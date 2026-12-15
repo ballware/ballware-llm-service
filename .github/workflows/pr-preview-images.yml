@@ -1,0 +1,84 @@
+name: PR preview images
+
+# Builds preview (pre-release) Docker images for pull requests targeting develop
+# and pushes them to GHCR under PR-specific tags:
+#   pr-<number>             moving tag — always the latest preview of the PR
+#   pr-<number>-<shortsha>  immutable tag pinned to the PR head commit
+#
+# Notes:
+# - linux/amd64 only for fast preview iteration; the production images stay
+#   multi-arch (see publish-packages.yml).
+# - Repo secrets (e.g. DEVEXPRESS_*) are not available for pull requests opened
+#   from forks; the App image build fails there by design.
+# - Superseded runs of the same PR are cancelled (concurrency below); GHCR
+#   tags are only moved/pushed by successful runs, so no partial state.
+
+on:
+  pull_request:
+    branches:
+      - develop
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  docker_preview:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compute preview tag suffix
+        id: vars
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "short_sha=${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Service preview image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/.
+          file: src/Ballware.Llm.Service/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            GITHUB_USERNAME=${{ github.actor }}
+            GITHUB_PAT=${{ secrets.GITHUB_TOKEN }}
+          push: true
+          tags: |
+            ghcr.io/ballware/ballware-llm-service:pr-${{ github.event.pull_request.number }}
+            ghcr.io/ballware/ballware-llm-service:pr-${{ github.event.pull_request.number }}-${{ steps.vars.outputs.short_sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push App preview image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: src/.
+          file: src/Ballware.Llm.App/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            GITHUB_USERNAME=${{ github.actor }}
+            GITHUB_PAT=${{ secrets.GITHUB_TOKEN }}
+            DEVEXPRESS_NUGETFEED=${{ secrets.DEVEXPRESS_NUGETFEED }}
+            DEVEXPRESS_LICENSE=${{ secrets.DEVEXPRESS_LICENSE }}
+          push: true
+          tags: |
+            ghcr.io/ballware/ballware-llm-app:pr-${{ github.event.pull_request.number }}
+            ghcr.io/ballware/ballware-llm-app:pr-${{ github.event.pull_request.number }}-${{ steps.vars.outputs.short_sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

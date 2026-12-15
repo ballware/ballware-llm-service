@@ -116,13 +116,26 @@
                           UseStreaming="true"
                           ShowHeader="false"
                           ResponseContentFormat="@ResponseContentFormat.Markdown"
+                          IncludeFunctionCallInfo="true"
                           CssClass="llm-chat"
                           ChatResponseProviderServiceKey="@ChatResponseProviderServiceKey"
                           Initialized="OnChatInitialized">
                     <MessageContentTemplate>
                         @if (context.Role == ChatMessageRole.Assistant)
                         {
-                            <div class="chat-message-markdown">@ChatMarkdown.ToHtml(context.Text)</div>
+                            <div class="chat-message-markdown">
+                                @{
+                                    var reasoning = ChatUpdateNormalizer.ExtractReasoning(context.Contents);
+                                }
+                                @if (!string.IsNullOrEmpty(reasoning))
+                                {
+                                    <details class="chat-message-reasoning">
+                                        <summary>Reasoning</summary>
+                                        <div class="chat-message-reasoning-content">@ChatMarkdown.ToHtml(reasoning)</div>
+                                    </details>
+                                }
+                                @ChatMarkdown.ToHtml(context.Text)
+                            </div>
                         }
                         else
                         {
@@ -378,6 +391,28 @@
     .llm-chat .chat-message-plain {
         white-space: pre-wrap;
         overflow-wrap: break-word;
+    }
+
+    /* Reasoning sections of assistant messages (collapsible, see ChatUpdateNormalizer.ExtractReasoning) */
+    .llm-chat .chat-message-reasoning {
+        margin: 0.5rem 0;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--dxds-color-border-neutral-subdued-rest, rgba(0, 0, 0, 0.12));
+        border-radius: 6px;
+        font-size: 0.9em;
+        opacity: 0.85;
+    }
+
+    .llm-chat .chat-message-reasoning summary {
+        cursor: pointer;
+        font-weight: 600;
+        user-select: none;
+    }
+
+    .llm-chat .chat-message-reasoning-content {
+        margin-top: 0.375rem;
+        padding-top: 0.375rem;
+        border-top: 1px solid var(--dxds-color-border-neutral-subdued-rest, rgba(0, 0, 0, 0.12));
     }
 </style>
 

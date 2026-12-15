@@ -45,7 +45,7 @@ internal class AiChatSession : IChatSession
 
     public IReadOnlyList<ChatMessage> History => history;
 
-    public async IAsyncEnumerable<string> PromptStreamingAsync(
+    public async IAsyncEnumerable<ChatResponseUpdate> PromptStreamingUpdatesAsync(
         string message,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -117,15 +117,18 @@ internal class AiChatSession : IChatSession
                     break;
                 }
 
-                var responseDelta = GetResponseDelta(responseEnumerator.Current);
+                var responseUpdate = responseEnumerator.Current;
 
-                if (string.IsNullOrEmpty(responseDelta))
+                // Text deltas feed the history record; structured content (tool calls, tool
+                // results, reasoning) passes through untouched for the consumer to render.
+                var responseDelta = responseUpdate.Text;
+
+                if (!string.IsNullOrEmpty(responseDelta))
                 {
-                    continue;
+                    responseBuilder.Append(responseDelta);
                 }
 
-                responseBuilder.Append(responseDelta);
-                yield return responseDelta;
+                yield return responseUpdate;
             }
         }
         finally
@@ -150,6 +153,21 @@ internal class AiChatSession : IChatSession
         if (!string.IsNullOrEmpty(responseText))
         {
             history.Add(new ChatMessage(ChatRole.Assistant, responseText));
+        }
+    }
+
+    public async IAsyncEnumerable<string> PromptStreamingAsync(
+        string message,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var responseUpdate in PromptStreamingUpdatesAsync(message, cancellationToken))
+        {
+            var responseDelta = responseUpdate.Text;
+
+            if (!string.IsNullOrEmpty(responseDelta))
+            {
+                yield return responseDelta;
+            }
         }
     }
 
@@ -181,11 +199,6 @@ internal class AiChatSession : IChatSession
         messages.Add(new AiChatMessage(AiChatRole.User, message));
 
         return messages;
-    }
-
-    private static string GetResponseDelta(ChatResponseUpdate response)
-    {
-        return response.ToString() ?? string.Empty;
     }
 
     private static AiChatRole MapRole(ChatRole role)

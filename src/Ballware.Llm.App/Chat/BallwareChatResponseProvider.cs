@@ -413,7 +413,9 @@ public sealed class BallwareChatResponseProvider(
             if (terminatedSessionRegistry.IsTerminated(sessionId))
             {
                 // The session's tokens already failed with a terminal error and were logged once;
-                // the session stays dead until the user re-authenticates with a new session id.
+                // re-trigger the sign-in flow so the user is not left in a silently degraded chat.
+                chatScope.NotifyReauthenticationRequired();
+
                 return null;
             }
 
@@ -437,8 +439,10 @@ public sealed class BallwareChatResponseProvider(
                         terminatedSessionRegistry.MarkTerminated(sessionId);
 
                         logger.LogInformation(ex,
-                            "The user session {SessionId} is no longer active at the identity provider; the chat continues without a delegated user token until the user re-authenticates.",
+                            "The user session {SessionId} is no longer active at the identity provider; triggering re-authentication.",
                             sessionId);
+
+                        chatScope.NotifyReauthenticationRequired();
 
                         return null;
                     }

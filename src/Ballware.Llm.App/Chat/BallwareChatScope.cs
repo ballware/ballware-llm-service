@@ -8,6 +8,12 @@ public sealed class BallwareChatScope
 
     public event Action<Guid?>? SessionChanged;
 
+    /// <summary>
+    /// Raised when the identity-provider session behind the stored tokens ended and the user has
+    /// to re-authenticate; the chat UI responds by navigating to the sign-in flow.
+    /// </summary>
+    public event Action? ReauthenticationRequired;
+
     public string? ContextIdentifier { get; private set; }
     public Guid TenantId { get; private set; }
     public Guid UserId { get; private set; }
@@ -58,5 +64,10 @@ public sealed class BallwareChatScope
     public void NotifySessionUpdated()
     {
         SessionChanged?.Invoke(SessionId);
+    }
+
+    public void NotifyReauthenticationRequired()
+    {
+        ReauthenticationRequired?.Invoke();
     }
 }

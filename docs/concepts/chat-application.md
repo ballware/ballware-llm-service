@@ -112,11 +112,11 @@ directly, no HTTP hop, and **no rights check**: the App path is gated by the own
 | Moment | Behaviour | Source |
 | --- | --- | --- |
 | first user turn | `CreateAsync(tenantId, userId, contextIdentifier, AutoTitle(prompt))` — the title is the first question truncated to 100 characters (fallback `Unterhaltung`) | `BallwareChatResponseProvider.cs:260-288`, `AutoTitle` `:340-357` |
-| after each completed turn | `AppendMessagesAsync` with the user prompt plus the concatenated streamed assistant text; `sequence` continues at `MAX(sequence) + 1` | `BallwareChatResponseProvider.cs:290-328` |
-| cancelled turn | the partial assistant text is persisted **only if** tokens were already streamed (that is what the user saw) | `BallwareChatResponseProvider.cs:159-170, 301-310` |
-| failed turn | the user message is persisted, the assistant message is not — matching the error update shown in the UI | `BallwareChatResponseProvider.cs:175-186, 301-310` |
-| persistence failure | logged, never breaks the stream; the chat continues ephemerally for that turn | `BallwareChatResponseProvider.cs:279-287, 321-329` |
-| resume | `Chat.razor` validates the session (`ByIdForUserAsync`), loads messages for `DxAIChat.LoadMessages`, and sets `ChatScope.SessionId`; `ConversationId` becomes the session uuid | `Chat.razor:331-347, 366-381`, `BallwareChatScope.cs:13-16, 44-48` |
+| after each completed turn | `AppendMessagesAsync` with the user prompt, one `tool` row per completed tool-call exchange (serialized payload, see *Tool-call persistence and replay* below) and the concatenated streamed assistant text; `sequence` continues at `MAX(sequence) + 1` | `BallwareChatResponseProvider.cs:303-352` |
+| cancelled turn | the partial assistant text is persisted **only if** tokens were already streamed (that is what the user saw) | `BallwareChatResponseProvider.cs:166-171, 330-339` |
+| failed turn | the user message is persisted, the assistant message is not — matching the error update shown in the UI; completed tool exchanges are still persisted (the calls really happened) | `BallwareChatResponseProvider.cs:187-197, 319-339` |
+| persistence failure | logged, never breaks the stream; the chat continues ephemerally for that turn | `BallwareChatResponseProvider.cs:341-351` |
+| resume | `Chat.razor` validates the session (`ByIdForUserAsync`), maps messages through `ChatHistoryMapper.ToUiMessages` (tool rows become function-call sections) for `DxAIChat.LoadMessages`, and sets `ChatScope.SessionId`; `ConversationId` becomes the session uuid | `Chat.razor:541-545, 618`, `BallwareChatScope.cs:13-16, 44-48` |
 
 Sidebar (own sessions of the current context) is built with DevExpress Blazor components so it matches the
 ballware front-end styling: a `DxButton` (`ButtonRenderStyle.Primary`) for **Neue Unterhaltung**, and a
@@ -141,7 +141,9 @@ Session switching navigates with `forceLoad: true`, which rebuilds the circuit a
 
 Multi-turn: stateful per chat scope (the `IChatSession` history), with `ConversationId` regenerated on
 reset/initialize and set to the session uuid when a session is resumed (`BallwareChatScope.cs:11-12, 33-51`);
-it remains a UI-level id, while `chat_session.uuid` is the server-side identity.
+it remains a UI-level id, while `chat_session.uuid` is the server-side identity. The history also carries
+structured tool-call entries (see *Tool-call persistence and replay*), so follow-up turns see the exchanges
+the model already made.
 
 ## Message rendering (Markdown)
 
@@ -192,10 +194,35 @@ Whether reasoning content actually arrives depends on the backend: the OpenAI ad
 stream deltas to `TextReasoningContent`, but plain OpenAI chat completions do not emit it and some Ollama
 versions name the streaming field differently — when nothing arrives, nothing is rendered.
 
-Persistence is text-only for now: `TurnState.AssistantText` accumulates text deltas only, so
-`chat_message` still stores user prompt plus assistant answer. Tool calls and reasoning are visible live
-but not persisted nor replayed into the LLM history; see issue #10 for the persistence follow-up. Unit
-tests for the normalization live in `test/Ballware.Llm.App.Tests/ChatUpdateNormalizerTests.cs`.
+### Tool-call persistence and replay
+
+Completed tool-call exchanges are persisted as additional `chat_message` rows with `role = 'tool'`;
+the `content` column holds the serialized `ToolCallPayload`
+(`src/Ballware.Llm.App/Chat/ToolCallPayload.cs`): call id, tool name, arguments, result and exception
+message. One row per exchange keeps request and result atomic — both the UI and the LLM replay need
+them together. **No schema migration is required** (`role` is a varchar, `content` a text column);
+reasoning stays ephemeral by design (it is neither stored nor replayed).
+
+`ToolCallExchangeTracker` (`src/Ballware.Llm.Inference/ToolCallExchangeTracker.cs`) pairs
+`FunctionCallContent` with `FunctionResultContent` by call id while the stream runs; only *completed*
+exchanges are reported — a request without a result (e.g. from a cancelled turn) is not persisted,
+because replaying an unpaired call would produce a malformed tool-calling conversation. Both consumers
+use the same tracker: the App tracks in `TurnState` and persists
+(`BallwareChatResponseProvider.cs:319-328`), and the OpenAI adapter's `AiChatSession` tracks to
+complete its in-memory history, so follow-up turns **within** a session see the exchanges too.
+
+Replay works on two levels. The inference contract carries structured content
+(`Ballware.Llm.Inference.ChatMessage.Contents`): `ChatHistoryMapper.ToInferenceHistory`
+(`src/Ballware.Llm.App/Chat/ChatHistoryMapper.cs`) expands each persisted tool row into an assistant
+entry holding the `FunctionCallContent` plus a tool entry holding the `FunctionResultContent` (the
+Microsoft.Extensions.AI wire format), and `AiChatSession.BuildMessages` maps them onto `AiChatMessage`
+items — the model sees what it already looked up. For the UI, `ChatHistoryMapper.ToUiMessages` merges
+consecutive tool rows with the following assistant answer into a single `BlazorChatMessage` whose
+`FunctionCalls` list is filled directly (DX's `AIChatToolCallHelper` is internal), so a resumed session
+renders the function-call accordion exactly like the live stream. Malformed tool rows are skipped
+instead of breaking history loading. Unit tests: `ToolCallExchangeTrackerTests`, `ToolCallPayloadTests`
+and `ChatHistoryMapperTests` (`test/Ballware.Llm.App.Tests/`); normalization tests live in
+`ChatUpdateNormalizerTests.cs`.
 
 ## Configuration
 

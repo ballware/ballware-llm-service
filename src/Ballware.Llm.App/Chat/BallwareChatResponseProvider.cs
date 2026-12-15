@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Ballware.Llm.App.Auth;
 using Ballware.Llm.Context;
 using Ballware.Llm.Data.Public;
@@ -24,6 +25,7 @@ using BallwareChatMessage = Ballware.Llm.Inference.ChatMessage;
 using BallwareChatRole = Ballware.Llm.Inference.ChatRole;
 using IChatSession = Ballware.Llm.Inference.IChatSession;
 using IInferenceEngine = Ballware.Llm.Inference.IInferenceEngine;
+using ToolCallExchangeTracker = Ballware.Llm.Inference.ToolCallExchangeTracker;
 
 namespace Ballware.Llm.App.Chat;
 
@@ -172,8 +174,12 @@ public sealed class BallwareChatResponseProvider(
 
                 if (hasNext && update != null)
                 {
-                    // Only text deltas feed the persisted assistant text; tool calls, tool
-                    // results and reasoning are streamed to the UI but not persisted (yet).
+                    // Text deltas feed the persisted assistant text; reasoning stays ephemeral.
+                    // Completed tool-call exchanges are tracked here and persisted as 'tool'
+                    // rows so resumed sessions show them and follow-up turns can replay them
+                    // (see issue #10).
+                    turn.ToolCalls.Track(update);
+
                     var delta = update.Text;
 
                     if (!string.IsNullOrEmpty(delta))
@@ -231,10 +237,9 @@ public sealed class BallwareChatResponseProvider(
                 resumedSessionId.Value,
                 chatSessionOptions.Value.MaxHistoryMessages);
 
-            foreach (var message in history)
-            {
-                initialHistory.Add(new BallwareChatMessage(MapRole(message.Role), message.Content));
-            }
+            // Persisted tool exchanges replay into the history as structured contents so
+            // follow-up turns see what the model already looked up (see issue #10).
+            initialHistory.AddRange(ChatHistoryMapper.ToInferenceHistory(history));
         }
         else
         {
@@ -311,6 +316,17 @@ public sealed class BallwareChatResponseProvider(
             }
         };
 
+        // Completed tool-call exchanges persist as 'tool' rows (serialized payloads) so a
+        // resumed session shows them and follow-up turns can replay them (see issue #10).
+        foreach (var exchange in turn.ToolCalls.Exchanges)
+        {
+            messages.Add(new ChatSessionMessage
+            {
+                Role = Ballware.Llm.Data.Persistables.ChatMessage.RoleTool,
+                Content = JsonSerializer.Serialize(ToolCallPayload.From(exchange))
+            });
+        }
+
         var assistantText = turn.AssistantText.ToString();
 
         if (!turn.Failed && !string.IsNullOrEmpty(assistantText))
@@ -333,16 +349,6 @@ public sealed class BallwareChatResponseProvider(
                 "Failed to persist chat turn for session {SessionId}; chat continues without persistence for this turn.",
                 sessionId);
         }
-    }
-
-    private static BallwareChatRole MapRole(string? role)
-    {
-        return role switch
-        {
-            Ballware.Llm.Data.Persistables.ChatMessage.RoleAssistant => BallwareChatRole.Assistant,
-            Ballware.Llm.Data.Persistables.ChatMessage.RoleSystem => BallwareChatRole.System,
-            _ => BallwareChatRole.User
-        };
     }
 
     private static string AutoTitle(string prompt)
@@ -490,6 +496,7 @@ public sealed class BallwareChatResponseProvider(
     private sealed class TurnState
     {
         public StringBuilder AssistantText { get; } = new();
+        public ToolCallExchangeTracker ToolCalls { get; } = new();
         public bool Cancelled { get; set; }
         public bool Failed { get; set; }
     }

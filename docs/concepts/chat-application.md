@@ -159,7 +159,8 @@ as **Markdown**: `DxAIChat` is configured with `ResponseContentFormat.Markdown` 
 
 User and other non-assistant messages keep plain-text rendering with preserved line breaks
 (`.chat-message-plain`). Styling for headings, lists, code blocks, tables and blockquotes is scoped under
-`.llm-chat .chat-message-markdown` in `Chat.razor`. Persistence is unaffected: `chat_message.content`
+`.llm-chat .chat-message-markdown` in `Chat.razor`; headings stay near body size (h1 `1.25em` down to
+h4–h6 `1em`) so model-generated Markdown does not outweigh the compact chat bubbles. Persistence is unaffected: `chat_message.content`
 still stores the raw Markdown text, and rendering happens uniformly on display. Unit tests for the
 conversion and its security properties live in `test/Ballware.Llm.App.Tests/ChatMarkdownTests.cs`.
 
@@ -181,8 +182,10 @@ the text deltas, so the SignalR hub and the OpenAI-compatible endpoint in `Ballw
   `FunctionResultContent` (`AIChatToolCallHelper.ExtractToolCalls`) and render them as a collapsible
   function-call section (tool name, arguments, result) below the message.
 - **Reasoning:** `TextReasoningContent` items are concatenated per message (`ExtractReasoning`) and
-  rendered as a collapsible `<details>` section ("Reasoning") above the answer text, itself as Markdown
-  (`.chat-message-reasoning` in `Chat.razor`).
+  rendered above the answer text, itself as Markdown. The section reuses the **same DevExpress
+  accordion component and styling** as the function-call expander (`DxAccordion` with the
+  `dxbl-chatui-function-call-expander` class, header "Reasoning" + chevron, mirroring
+  `DxAIChatMessage.ToolCallDetailsSection`), so both collapsible sections look identical.
 
 Whether reasoning content actually arrives depends on the backend: the OpenAI adapter
 (`Microsoft.Extensions.AI.OpenAI`) maps a `reasoning_content` field of chat completion responses and

@@ -135,6 +135,26 @@ Multi-turn: stateful per chat scope (the `IChatSession` history), with `Conversa
 reset/initialize and set to the session uuid when a session is resumed (`BallwareChatScope.cs:11-12, 33-51`);
 it remains a UI-level id, while `chat_session.uuid` is the server-side identity.
 
+## Message rendering (Markdown)
+
+Assistant messages — live-streamed answers, the welcome message and resumed history alike — are rendered
+as **Markdown**: `DxAIChat` is configured with `ResponseContentFormat.Markdown` and a custom
+`MessageContentTemplate` (`Chat.razor:115-133`) that runs assistant text through `ChatMarkdown.ToHtml`
+(`src/Ballware.Llm.App/Chat/ChatMarkdown.cs`). The conversion is a two-layer defense against XSS:
+
+1. **Markdig** (pipeline `DisableHtml` + `UsePipeTables` + `UseAutoLinks` +
+   `UseSoftlineBreakAsHardlineBreak`): raw HTML in model output is escaped and shown as text instead of
+   being interpreted; tables, auto-linked bare URLs and chat-style line breaks are supported.
+2. **HtmlSanitizer** (`Ganss.Xss`): sanitizes the generated HTML as defense in depth — safe tag/attribute
+   subset only, unsafe URI schemes (e.g. `javascript:`) rejected; a fresh instance per call (not
+   thread-safe).
+
+User and other non-assistant messages keep plain-text rendering with preserved line breaks
+(`.chat-message-plain`). Styling for headings, lists, code blocks, tables and blockquotes is scoped under
+`.llm-chat .chat-message-markdown` in `Chat.razor`. Persistence is unaffected: `chat_message.content`
+still stores the raw Markdown text, and rendering happens uniformly on display. Unit tests for the
+conversion and its security properties live in `test/Ballware.Llm.App.Tests/ChatMarkdownTests.cs`.
+
 ## Configuration
 
 `src/Ballware.Llm.App/appsettings.json` (tracked) supplies: `Kestrel.Endpoints.Http.Url = "http://+:3004"`
